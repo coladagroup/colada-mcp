@@ -9,7 +9,8 @@ export const INSTRUCTIONS = `Colada backoffice API through get_api_doc, api_get 
 - Many updates replace more than the fields you send: PATCH /api/events/{id} needs all required fields; an email template PATCH clears sendingTriggers, sendingCondition and visibleIfForSender when they are missing; guest PATCH /guests/{id}, template l10n and form structure are replaced as a whole. Always send the complete record you read, with your change applied; api_update does this for you.
 - Before a series of writes, and before publishing or unpublishing anything, show the user the planned calls and wait for a yes. Try a bulk change on one record first.
 - Campaigns data (projects, offers, budgets, timesheets) is in Firebase, not in the backoffice API: use rtdb_get, firestore_get and campaigns_budget (read only). Read the "Campaigns data" part of get_conventions first.
-- Campaigns changes go only through the campaigns_* write tools (timesheet entries, offers, leads, budget rows). Read the "Campaigns writes" part of get_conventions first.`
+- Campaigns changes go only through the campaigns_* write tools (timesheet entries, offers, leads, budget rows). Read the "Campaigns writes" part of get_conventions first.
+- Torneo (the Matches app: campaigns, rounds, matches, teams, locations) is in Hasura: use hasura_schema and hasura_query with app "torneo" (read only). Read the "Torneo (Hasura)" part of get_conventions first.`
 
 export const CONVENTIONS = `# Colada backoffice API conventions
 
@@ -161,6 +162,21 @@ Rules
 - Personal fields (timesheet description, offer person, participants and description, lead name, contact and summary, task description and assignees) need personal data on.
 - A change by someone else between read and write is kept: the tool reads again and applies your change on top, at most 3 times. campaigns_update_project and campaigns_update_task are the exception, as in the app: they write only the fields you change, but a board move writes the whole task as read, so read the task again right before a move.
 - "written" in the output lists every write. When a later write fails after an earlier one was saved, the error says what is saved and what is not. Do not repeat the whole call; read the data and fix only the missing part.
+
+## Torneo (Hasura)
+
+Torneo is the backoffice app "Matches". Its data is in Hasura, not in the backoffice API or Firebase. Read it with hasura_schema and hasura_query, app "torneo". Both tools are read only.
+- Call hasura_schema first: it lists the tables, columns, types and relations your role sees. Then send one GraphQL query per hasura_query call. Mutations and subscriptions are refused.
+- You need the realm role torneo_app_admin in the workspace. Without it the tools send nothing and say so. Hasura limits every table to the workspace of the call.
+- Tables: campaign, round, match, team, location, tile, explorer, tickets, user_config.
+- A campaign is one tournament plan. A round belongs to a campaign (round.campaign_id) and has a stage, a number, start_date and end_date. A match belongs to a campaign and a round and has first_team_id, second_team_id, location_id and match_datetime. Teams, locations, tiles and explorers belong to the workspace; tiles and explorers are content of the game screens.
+- round.stage is one of QUALIFICATION, GROUP_STAGE, LEAGUE_PHASE, INTERMEDIA_ROUND, ROUND_PLAYOFFS, ROUND_OF_SIXTEEN, QUARTER_FINALS, SEMI_FINAL, FINAL.
+- Only match has relations: match.campaign, match.round, match.first_team, match.second_team, match.location, and the list match.tickets. Other tables have none, so filter by id instead: rounds of a campaign are round(where: {campaign_id: {_eq: $id}}).
+- Links to guests: match.guests_event_id is the id of a backoffice event (s-events); campaign.guests_campaign_id is the id of a guests campaign. Read those with api_get.
+- campaign and match have "archived". Leave archived rows out unless the user asks for them: where: {archived: {_eq: false}}.
+- Times: match_datetime and the other timestamps are stored with a time zone. Show them in the location's timezone (location.timezone). When you send a time, give it as ISO 8601 with an offset in that timezone, for example 2026-06-12T21:00:00+02:00.
+- created_by, updated_by and tickets.user_id are user ids.
+- Ask for what you need: select only the fields you use and add limit. Results over 500 KB are refused.
 
 ## Errors from this MCP
 

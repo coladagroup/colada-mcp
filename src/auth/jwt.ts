@@ -22,3 +22,10 @@ export function userOf(claims: Claims): string | null {
 export function expiresAt(claims: Claims): number {
   return typeof claims.exp === 'number' ? claims.exp : 0
 }
+
+export function realmRolesOf(claims: Claims): string[] {
+  const access = claims.realm_access
+  if (access === null || typeof access !== 'object') return []
+  const roles = (access as { roles?: unknown }).roles
+  return Array.isArray(roles) ? roles.filter((role): role is string => typeof role === 'string') : []
+}

@@ -2,7 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import type { CallState } from '../api/backend.js'
 import type { App, RealmContext } from '../app.js'
-import type { ApiCall, CallOutcome, FirebaseCall, FirebaseWriteCall, NoWriteCall } from '../callLog.js'
+import type { ApiCall, CallOutcome, FirebaseCall, FirebaseWriteCall, HasuraCall, NoWriteCall } from '../callLog.js'
 import { fail, messages, ToolError } from '../errors.js'
 import { IDENTITY_INPUT_FIELDS } from '../firebase/policy/writes.js'
 import { inputHash, isProdHost, PREVIEW_NOTE } from '../preview.js'
@@ -60,7 +60,7 @@ export interface ApiToolContext extends ToolContext {
 
 type Handler<C> = (ctx: C) => Promise<Record<string, unknown>>
 
-type LogFields = ({ params: unknown } | ApiCall | FirebaseCall | FirebaseWriteCall | NoWriteCall) & {
+type LogFields = ({ params: unknown } | ApiCall | FirebaseCall | FirebaseWriteCall | NoWriteCall | HasuraCall) & {
   httpStatus?: number | null
   outcome?: CallOutcome
   reason?: string | null
@@ -144,6 +144,21 @@ export function runFirebaseTool(
     const { app: name, store, path, query } = ctx.call
     return { app: name, store, path, query }
   })
+}
+
+export interface HasuraToolContext extends ToolContext {
+  call: HasuraCall
+}
+
+export function runHasuraTool(
+  app: App,
+  tool: string,
+  realm: string | undefined,
+  call: HasuraCall,
+  handler: Handler<HasuraToolContext>
+): Promise<CallToolResult> {
+  const ctx: HasuraToolContext = { realm: realm || null, state: { httpStatus: null }, workspace: null, call }
+  return execute(app, tool, ctx, handler, () => ({ app: ctx.call.app, fields: [...ctx.call.fields] }))
 }
 
 export interface WriteRecord extends FirebaseWriteCall {

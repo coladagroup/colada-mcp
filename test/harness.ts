@@ -82,6 +82,7 @@ export class FakeWorld {
   readonly configStatus = new Map<string, number>()
   readonly issued: string[] = []
   readonly realms = new Map<string, FakeRealm>()
+  readonly realmRoles = new Map<string, string[]>()
   readonly events = new Map<string, Map<string, unknown>>()
   readonly backendStatus = new Map<string, number>()
   readonly backendRaw = new Map<string, (url: URL, headers: Record<string, string>) => Response>()
@@ -125,6 +126,8 @@ export class FakeWorld {
       jti: `access-${this.counter}`
     }
     if (workspaceId !== undefined) claims.COLADA_WORKSPACE_ID = workspaceId
+    const roles = workspaceId === undefined ? undefined : this.realmRoles.get(workspaceId)
+    if (roles !== undefined) claims.realm_access = { roles }
     return this.issue(jwt(claims))
   }
 

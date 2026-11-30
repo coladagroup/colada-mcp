@@ -54,6 +54,8 @@ describe('tools/list (AC24, AC32)', () => {
       'firestore_get',
       'campaigns_budget',
       'campaigns_kb_search',
+      'hasura_schema',
+      'hasura_query',
       'campaigns_add_timesheet_report',
       'campaigns_update_timesheet_report',
       'campaigns_create_offer',
@@ -72,6 +74,8 @@ describe('tools/list (AC24, AC32)', () => {
     expect(annotations.get_api_doc).toEqual({ readOnlyHint: true })
     expect(annotations.api_get).toEqual({ readOnlyHint: true })
     expect(annotations.campaigns_kb_search).toEqual({ readOnlyHint: true })
+    expect(annotations.hasura_schema).toEqual({ readOnlyHint: true })
+    expect(annotations.hasura_query).toEqual({ readOnlyHint: true })
     expect(annotations.api_write).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false })
     expect(annotations.api_write_batch).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false })
     expect(annotations.api_update).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false })
