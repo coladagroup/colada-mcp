@@ -1,7 +1,7 @@
 import { callBackend } from '../api/backend.js'
 import type { App } from '../app.js'
 import { decodeClaims, realmRolesOf } from '../auth/jwt.js'
-import { fail, ResponseTooLargeError } from '../errors.js'
+import { fail, messages, ResponseTooLargeError, ToolError } from '../errors.js'
 import { MAX_RESPONSE_BYTES } from '../policy/size.js'
 import { openRealm, type ToolContext } from '../tools/run.js'
 import { graphqlPath, type HasuraApp } from './apps.js'
@@ -18,6 +18,7 @@ export interface HasuraRequest {
 }
 
 const MAX_ERRORS_SHOWN = 5
+const SERVER_ERROR_CODES = new Set(['postgres-error', 'unexpected', 'internal-error'])
 
 export async function hasuraQuery(
   app: App,
@@ -53,17 +54,25 @@ export async function hasuraQuery(
     throw err
   }
   const { data, errors } = (body ?? {}) as { data?: unknown; errors?: unknown }
-  if (Array.isArray(errors) && errors.length > 0) throw fail.hasuraErrors(hasura.name, errorText(errors))
+  if (Array.isArray(errors) && errors.length > 0) {
+    const outcome = errors.some((error) => SERVER_ERROR_CODES.has(codeOf(error))) ? 'backend_error' : 'refused'
+    throw new ToolError(messages.hasuraErrors(hasura.name, errorText(errors)), outcome, 'hasuraErrors')
+  }
   if (data === undefined || data === null) throw fail.failed('POST', graphqlPath(hasura), ctx.state.httpStatus)
   return data
 }
 
 function errorText(errors: unknown[]): string {
   const shown = errors.slice(0, MAX_ERRORS_SHOWN).map((error) => {
-    const { message, extensions } = (error ?? {}) as { message?: unknown; extensions?: { code?: unknown } }
-    const code = typeof extensions?.code === 'string' ? ` [${extensions.code}]` : ''
-    return `${typeof message === 'string' ? message : 'unknown error'}${code}`
+    const { message } = (error ?? {}) as { message?: unknown }
+    const code = codeOf(error)
+    return `${typeof message === 'string' ? message : 'unknown error'}${code === '' ? '' : ` [${code}]`}`
   })
   const more = errors.length > MAX_ERRORS_SHOWN ? ` … and ${errors.length - MAX_ERRORS_SHOWN} more` : ''
   return `${shown.join('; ')}${more}`
+}
+
+function codeOf(error: unknown): string {
+  const code = (error as { extensions?: { code?: unknown } } | null)?.extensions?.code
+  return typeof code === 'string' ? code : ''
 }

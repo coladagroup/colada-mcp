@@ -8,7 +8,11 @@ export function checkQueryDocument(text: string): string[] {
   try {
     document = parse(text, { noLocation: true, maxTokens: MAX_TOKENS })
   } catch (err) {
-    throw fail.hasuraQueryRefused(`it is not valid GraphQL (${(err as Error).message})`)
+    const message = (err as Error).message
+    if (message.includes(`${MAX_TOKENS} tokens`)) {
+      throw fail.hasuraQueryRefused(`it is too long (more than ${MAX_TOKENS} tokens); split it into several queries`)
+    }
+    throw fail.hasuraQueryRefused(`it is not valid GraphQL (${message})`)
   }
   const operations = document.definitions.filter((definition) => definition.kind === Kind.OPERATION_DEFINITION)
   const [operation] = operations

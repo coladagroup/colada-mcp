@@ -167,7 +167,7 @@ Rules
 
 Torneo is the backoffice app "Matches". Its data is in Hasura, not in the backoffice API or Firebase. Read it with hasura_schema and hasura_query, app "torneo". Both tools are read only.
 - Call hasura_schema first: it lists the tables, columns, types and relations your role sees. Then send one GraphQL query per hasura_query call. Mutations and subscriptions are refused.
-- You need the realm role torneo_app_admin in the workspace. Without it the tools send nothing and say so. Hasura limits every table to the workspace of the call.
+- You need the realm role torneo_app_admin in the workspace. Without it the tools send nothing and say so. Hasura limits every table to the workspace of the call, and tickets and user_config return only your own rows: match.tickets is not the full ticket list of a match, and a count of it is not the total.
 - Tables: campaign, round, match, team, location, tile, explorer, tickets, user_config.
 - A campaign is one tournament plan. A round belongs to a campaign (round.campaign_id) and has a stage, a number, start_date and end_date. A match belongs to a campaign and a round and has first_team_id, second_team_id, location_id and match_datetime. Teams, locations, tiles and explorers belong to the workspace; tiles and explorers are content of the game screens.
 - round.stage is one of QUALIFICATION, GROUP_STAGE, LEAGUE_PHASE, INTERMEDIA_ROUND, ROUND_PLAYOFFS, ROUND_OF_SIXTEEN, QUARTER_FINALS, SEMI_FINAL, FINAL.

@@ -221,6 +221,8 @@ export const messages = {
   hasuraQueryRefused: (reason: string) => `The query was refused: ${reason}. Nothing was sent.`,
   hasuraResultTooLarge: () =>
     'The result is larger than 500 KB and is not returned. Select fewer fields, add "limit", or use a narrower "where".',
+  hasuraSchemaTooLarge: (app: string) =>
+    `The ${app} schema is larger than 500 KB and cannot be returned. Use hasura_query with __type(name: "<table>") { fields { name type { name kind ofType { name } } } } for one table.`,
   hasuraErrors: (app: string, errors: string) => `${app} (Hasura) returned errors: ${errors}`
 }
 

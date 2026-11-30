@@ -11,7 +11,7 @@ import {
   isObjectType
 } from 'graphql'
 import type { App } from '../app.js'
-import { fail } from '../errors.js'
+import { fail, ResponseTooLargeError } from '../errors.js'
 import { MAX_GET_DOWNLOAD_BYTES, MAX_RESPONSE_BYTES } from '../policy/size.js'
 import type { ToolContext } from '../tools/run.js'
 import type { HasuraApp } from './apps.js'
@@ -29,10 +29,16 @@ export interface TableSchema {
 const SPECIAL_SUFFIXES = ['_aggregate', '_by_pk', '_stream']
 
 export async function readSchema(app: App, ctx: ToolContext, hasura: HasuraApp, target: HasuraTarget) {
-  const data = await hasuraQuery(app, ctx, hasura, target, {
-    query: getIntrospectionQuery({ descriptions: false }),
-    maxBytes: MAX_GET_DOWNLOAD_BYTES
-  })
+  let data: unknown
+  try {
+    data = await hasuraQuery(app, ctx, hasura, target, {
+      query: getIntrospectionQuery({ descriptions: false }),
+      maxBytes: MAX_GET_DOWNLOAD_BYTES
+    })
+  } catch (err) {
+    if (err instanceof ResponseTooLargeError) throw fail.hasuraSchemaTooLarge(hasura.name)
+    throw err
+  }
   const tables = compactSchema(data as IntrospectionQuery)
   const result = {
     app: hasura.name,
@@ -40,7 +46,7 @@ export async function readSchema(app: App, ctx: ToolContext, hasura: HasuraApp, 
     note: 'Each table is a query field that takes where, order_by, limit, offset and distinct_on. byPk: <table>_by_pk(id) exists. aggregate: <table>_aggregate exists. A type ending in "!" is not null.',
     tables
   }
-  if (JSON.stringify(result).length > MAX_RESPONSE_BYTES) throw fail.hasuraResultTooLarge()
+  if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESPONSE_BYTES) throw fail.hasuraSchemaTooLarge(hasura.name)
   return result
 }
 

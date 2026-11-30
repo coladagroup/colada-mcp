@@ -170,7 +170,7 @@ Twelve `campaigns_*` tools change Campaigns data in the Realtime Database: times
 Torneo (the backoffice app "Matches": campaigns, rounds, matches, teams, locations) keeps its data in Hasura. `hasura_schema` and `hasura_query` with `app: "torneo"` read it through Kong (`hasura-torneo`) with your own workspace token, like the Matches app does.
 
 - Only apps in the allowlist in code can be used; today that is `torneo`. Other Hasura apps are added one by one after their permissions are checked.
-- You need the realm role `torneo_app_admin` in the workspace. Without it the tools send nothing. Hasura permissions limit every table to the workspace of the call; the MCP adds no filter of its own.
+- You need the realm role `torneo_app_admin` in the workspace. Without it the tools send nothing. Hasura permissions limit every table to the workspace of the call; the MCP adds no filter of its own. `tickets` and `user_config` return only your own rows.
 - `hasura_query` takes exactly one operation, and it must be a query. The MCP sends only the role header of the app and never headers from the tool input. Results over 500 KB are refused.
 
 ## Login

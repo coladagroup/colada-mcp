@@ -187,6 +187,28 @@ describe('hasura_query', () => {
     expect(hasuraRequests(world)).toEqual([])
   })
 
+  it('review 4: Hasura server errors are logged as backend_error, query errors as refused', async () => {
+    const { h, fake } = await setup()
+    fake.answer = () =>
+      json(200, { errors: [{ message: 'database query error', extensions: { code: 'postgres-error' } }] })
+    await query(h, { query: '{ match { id } }' })
+    expect(h.logs.at(-1)).toMatchObject({ outcome: 'backend_error', reason: 'hasuraErrors' })
+    fake.answer = () => json(200, { errors: [{ message: 'no field', extensions: { code: 'validation-failed' } }] })
+    await query(h, { query: '{ match { id } }' })
+    expect(h.logs.at(-1)).toMatchObject({ outcome: 'refused', reason: 'hasuraErrors' })
+  })
+
+  it('review 5: a valid query with too many tokens is refused as too long, not as invalid GraphQL', async () => {
+    const { h, world } = await setup()
+    const ids = '1 '.repeat(5500)
+    const result = await query(h, { query: `{ match(where: {number: {_in: [${ids}]}}) { id } }` })
+    expect(result.isError).toBe(true)
+    expect(result.body.error).toBe(
+      'The query was refused: it is too long (more than 5000 tokens); split it into several queries. Nothing was sent.'
+    )
+    expect(hasuraRequests(world)).toEqual([])
+  })
+
   it('AC5: an answer over 500 KB is refused with a hint to narrow the query', async () => {
     const { h, fake } = await setup()
     fake.answer = () => json(200, { data: { match: [{ id: 'x'.repeat(520_000) }] } })
@@ -305,6 +327,25 @@ describe('hasura_schema', () => {
     expect(h.logs.at(-1)).toMatchObject({ tool: 'hasura_schema', app: 'torneo', fields: [], outcome: 'ok' })
   })
 
+  it('review 3: a compact schema over 500 KB gets a schema message, not query advice', async () => {
+    const { h, fake } = await setup()
+    const columns = Array.from({ length: 3000 }, (_, index) => `c${'x'.repeat(150)}${index}: String`).join(' ')
+    const sdl = `type big { ${columns} } type query_root { big: [big!]! } schema { query: query_root }`
+    fake.answer = () => json(200, { data: introspectionFromSchema(buildSchema(sdl)) })
+    const result = await h.call('hasura_schema', { workspace: WS_A, app: 'torneo' })
+    expect(result.isError).toBe(true)
+    expect(result.body.error).toBe(
+      'The torneo schema is larger than 500 KB and cannot be returned. Use hasura_query with __type(name: "<table>") { fields { name type { name kind ofType { name } } } } for one table.'
+    )
+  })
+
+  it('review 3: an introspection answer over 10 MB gets the schema message too', async () => {
+    const { h, fake } = await setup()
+    introspectionAnswer(fake, 10_100_000)
+    const result = await h.call('hasura_schema', { workspace: WS_A, app: 'torneo' })
+    expect(String(result.body.error)).toMatch(/^The torneo schema is larger than/)
+  })
+
   it('AC7: an introspection answer over 500 KB is still read, because only the compact result counts', async () => {
     const { h, fake } = await setup()
     introspectionAnswer(fake, 600_000)
@@ -348,6 +389,7 @@ describe('get_conventions torneo section (AC16)', () => {
     expect(section).toContain('campaign.guests_campaign_id')
     expect(section).toContain('offset')
     expect(section).toContain('location.timezone')
+    expect(section).toContain('tickets and user_config return only your own rows')
     expect(INSTRUCTIONS).toContain('"Torneo (Hasura)"')
   })
 })
