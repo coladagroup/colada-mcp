@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0
+
+### New tools
+- `hasura_schema`: tables, columns with GraphQL types and relations that a Hasura app shows in one workspace. Today the only app is `torneo` (the Matches app).
+- `hasura_query`: runs one GraphQL query against a Hasura app and returns `data`. Mutations, subscriptions and documents with several operations are refused before any request. Results over 500 KB are refused.
+- Both tools need the realm role of the app (`torneo_app_admin` for torneo) in the workspace; without it nothing is sent. The MCP sends only the app's role and never forwards `x-hasura-*` headers from the tool input.
+
+### Changes
+- `get_conventions` has a "Torneo (Hasura)" section: tables, campaign / round / match, `round.stage` values, guest links, archived rows, time zones, per-user tables.
+- The call log of the Hasura tools holds the app and the top-level fields of the query, never the query text or variables.
+- New dependency `graphql` 16.
+
 ## 0.8.1
 
 ### Changes
