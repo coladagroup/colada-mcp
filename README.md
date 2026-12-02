@@ -29,6 +29,8 @@ Tools:
 | `campaigns_update_project` | Sets the status and/or type of one project. Nothing else of the project. **It changes data.** |
 | `campaigns_create_task` | Creates a task on the task boards of a project, offer or lead, without notification or email. **It changes data.** |
 | `campaigns_update_task` | Changes one task or moves it to another board, without notification or email. **It changes data.** |
+| `hasura_schema` | Lists the tables, columns, types and relations of a Hasura app (only `torneo` today) as your role in one workspace sees them. Read only. |
+| `hasura_query` | Runs one GraphQL query (no mutations, no subscriptions) against a Hasura app in one workspace. Read only. |
 | `logout` | Ends the stored session. |
 
 > **Breaking change in 0.3.0.** The typed read tools `list_events`, `get_event`, `list_email_templates`, `get_email_template` and `get_registration_form` are removed. Use `api_get` instead (read the service doc with `get_api_doc` first). The server is no longer read-only.
@@ -163,6 +165,14 @@ Twelve `campaigns_*` tools change Campaigns data in the Realtime Database: times
 - The task tools write the task only: no notification, email or files. Assignees are not told by the app.
 - Every write gets its own line in the call log, without the body.
 
+## Torneo (Hasura)
+
+Torneo (the backoffice app "Matches": campaigns, rounds, matches, teams, locations) keeps its data in Hasura. `hasura_schema` and `hasura_query` with `app: "torneo"` read it through Kong (`hasura-torneo`) with your own workspace token, like the Matches app does.
+
+- Only apps in the allowlist in code can be used; today that is `torneo`. Other Hasura apps are added one by one after their permissions are checked.
+- You need the realm role `torneo_app_admin` in the workspace. Without it the tools send nothing. Hasura permissions limit every table to the workspace of the call; the MCP adds no filter of its own. `tickets` and `user_config` return only your own rows.
+- `hasura_query` takes exactly one operation, and it must be a query. The MCP sends only the role header of the app and never headers from the tool input. Results over 500 KB are refused.
+
 ## Login
 
 The first tool call opens the Colada login in your browser. Log in, then ask Claude to retry. The session is kept in the OS keychain (service `colada-mcp`) and lasts about one working day, also after a restart.
@@ -179,7 +189,7 @@ To end the session, ask Claude to call `logout`. With several hosts and no realm
 
 ## Call log
 
-Every tool call writes one line to `~/.colada-mcp/calls.log`: time, process id (`pid`), MCP client name (`client`), realm, user, workspace, tool, HTTP status, `outcome` (`ok`, `login_required`, `refused`, `backend_error` or `conflict`) and for other outcomes a short `reason` code, and for `get_api_doc`, `api_get` and `api_write` also method, service, path, query and whether `If-Match` was sent. For the Firebase tools it holds app, store, path and the query options; `where` is logged without its values. The `campaigns_*` write tools write one line per Firebase write (method, path, retries, HTTP status); a write tool that sent nothing writes one line with `method: null` and HTTP status `null`. The log never holds tokens, request or response bodies, or header values. Query values are logged as given, so a filter on a person's email appears there.
+Every tool call writes one line to `~/.colada-mcp/calls.log`: time, process id (`pid`), MCP client name (`client`), realm, user, workspace, tool, HTTP status, `outcome` (`ok`, `login_required`, `refused`, `backend_error` or `conflict`) and for other outcomes a short `reason` code, and for `get_api_doc`, `api_get` and `api_write` also method, service, path, query and whether `If-Match` was sent. For the Firebase tools it holds app, store, path and the query options; `where` is logged without its values. For the Hasura tools it holds the app and, for `hasura_query`, the top-level fields of the query (for example `match`), never the query text or variables. The `campaigns_*` write tools write one line per Firebase write (method, path, retries, HTTP status); a write tool that sent nothing writes one line with `method: null` and HTTP status `null`. The log never holds tokens, request or response bodies, or header values. Query values are logged as given, so a filter on a person's email appears there.
 
 ## Data and privacy
 

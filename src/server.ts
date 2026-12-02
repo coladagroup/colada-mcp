@@ -14,6 +14,7 @@ import {
 } from './tools/firebaseTools.js'
 import { registerGetApiDoc } from './tools/getApiDoc.js'
 import { registerGetConventions } from './tools/getConventions.js'
+import { registerHasuraQuery, registerHasuraSchema } from './tools/hasuraTools.js'
 import { registerListWorkspaces } from './tools/listWorkspaces.js'
 import { registerLogout } from './tools/logout.js'
 import { registerOfferTools } from './tools/offerTools.js'
@@ -43,6 +44,8 @@ export function createServer(app: App): McpServer {
   registerFirestoreGet(server, app)
   registerCampaignsBudget(server, app)
   registerKbSearch(server, app)
+  registerHasuraSchema(server, app)
+  registerHasuraQuery(server, app)
   registerTimesheetTools(server, app)
   registerOfferTools(server, app)
   registerBudgetTools(server, app)

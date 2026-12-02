@@ -213,7 +213,17 @@ export const messages = {
   writeIdentityField: (field: string) => `"${field}" cannot be set. The MCP sets it from your login.`,
   writeUnknownField: (field: string) => `"${field}" is not an input of this tool.`,
   writeFailed: (method: string, path: string, status: number, reason: string | null) =>
-    `${method} ${path} failed (${status})${reason ? `: ${reason}` : ''}. Nothing was written by this request.`
+    `${method} ${path} failed (${status})${reason ? `: ${reason}` : ''}. Nothing was written by this request.`,
+  hasuraAppNotAllowed: (app: string, allowed: string[]) =>
+    `Hasura app "${app}" is not allowed. Allowed apps: ${allowed.join(', ')}.`,
+  hasuraNoAccess: (app: string, workspace: string, role: string) =>
+    `There is no ${app} access in workspace ${workspace}: your login has no realm role ${role} there. Nothing was sent.`,
+  hasuraQueryRefused: (reason: string) => `The query was refused: ${reason}. Nothing was sent.`,
+  hasuraResultTooLarge: () =>
+    'The result is larger than 500 KB and is not returned. Select fewer fields, add "limit", or use a narrower "where".',
+  hasuraSchemaTooLarge: (app: string) =>
+    `The ${app} schema is larger than 500 KB and cannot be returned. Use hasura_query with __type(name: "<table>") { fields { name type { name kind ofType { name } } } } for one table.`,
+  hasuraErrors: (app: string, errors: string) => `${app} (Hasura) returned errors: ${errors}`
 }
 
 type MessageKey = keyof typeof messages
