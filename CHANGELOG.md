@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.0
+
+### New tools
+- `torneo_create`: creates 1–25 rows of one torneo table (match, round, campaign, team, location, tile, explorer) in one mutation and returns each new row with its `id` and `updated_at`.
+- `torneo_update`: changes 1–25 rows of one torneo table in one mutation. Each row carries the `updated_at` read with `hasura_query`; if any row changed or is missing, nothing is written. A row changed between that check and the mutation is reported next to the written rows. Match and campaign are archived and restored with `archived`; nothing is deleted.
+- Both tools write only the fields the Matches app writes; `id`, `workspace_id`, `created_*` and `updated_*` are refused. `preview: true` returns the planned mutation and variables after all checks; on prod hosts the real call needs the `previewId`.
+- Before a write one read checks that referenced campaigns, rounds, teams and locations exist in the workspace, that a match round belongs to the match campaign, that the two teams differ, and that a round with matches does not move to another campaign. Timestamps need a UTC offset, campaign dates are `YYYY-MM-DD`, `round.stage` takes the 9 stage values.
+
+### Changes
+- `get_conventions` has a "Torneo writes" section, and the prod rule covers `torneo_*`.
+- A lost, 5xx or empty answer to a torneo mutation says the rows may have been written and asks for a read before a retry.
+- The call log of the torneo write tools holds the app, the entity and the row count, never row values.
+
 ## 0.9.0
 
 ### New tools
