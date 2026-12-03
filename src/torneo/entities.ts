@@ -2,6 +2,20 @@ export const TORNEO_ENTITIES = ['match', 'round', 'campaign', 'team', 'location'
 
 export type TorneoEntity = (typeof TORNEO_ENTITIES)[number]
 
+export type FieldValue = string | number | boolean | null
+
+export const ROUND_STAGES = [
+  'QUALIFICATION',
+  'GROUP_STAGE',
+  'LEAGUE_PHASE',
+  'INTERMEDIA_ROUND',
+  'ROUND_PLAYOFFS',
+  'ROUND_OF_SIXTEEN',
+  'QUARTER_FINALS',
+  'SEMI_FINAL',
+  'FINAL'
+] as const
+
 export interface EntityFields {
   create: readonly string[]
   update: readonly string[]

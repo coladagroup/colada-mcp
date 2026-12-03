@@ -10,7 +10,7 @@ export const INSTRUCTIONS = `Colada backoffice API through get_api_doc, api_get 
 - Before a series of writes, and before publishing or unpublishing anything, show the user the planned calls and wait for a yes. Try a bulk change on one record first.
 - Campaigns data (projects, offers, budgets, timesheets) is in Firebase, not in the backoffice API: use rtdb_get, firestore_get and campaigns_budget (read only). Read the "Campaigns data" part of get_conventions first.
 - Campaigns changes go only through the campaigns_* write tools (timesheet entries, offers, leads, budget rows). Read the "Campaigns writes" part of get_conventions first.
-- Torneo (the Matches app: campaigns, rounds, matches, teams, locations) is in Hasura: use hasura_schema and hasura_query with app "torneo" (read only). Read the "Torneo (Hasura)" part of get_conventions first.`
+- Torneo (the Matches app: campaigns, rounds, matches, teams, locations) is in Hasura: read it with hasura_schema and hasura_query with app "torneo", change it only with torneo_create and torneo_update. Read the "Torneo (Hasura)" and "Torneo writes" parts of get_conventions first.`
 
 export const CONVENTIONS = `# Colada backoffice API conventions
 
@@ -154,7 +154,7 @@ Twelve tools change Campaigns data. Each one writes the same nodes and fields as
 
 Rules
 - There is no undo. Nothing deletes a Firebase node; campaigns_remove_budget_rows only removes rows inside one budget, and a board change in campaigns_update_task moves the task in one write. Call the tool with preview: true first: it runs every check and read and returns the writes in "writes" without sending them. Show them to the user and wait for a yes.
-- On prod hosts (every host whose name does not start with stage-) the real call needs "previewId" from a preview of the same tool with the same input. It is valid for 10 minutes and works once. Without it the call is refused before anything is read or written. On stage hosts previewId is optional.
+- On prod hosts (every host whose name does not start with stage-) the real call of a campaigns_* or torneo_* tool needs "previewId" from a preview of the same tool with the same input. It is valid for 10 minutes and works once. Without it the call is refused before anything is read or written. On stage hosts previewId is optional.
 - A preview reserves nothing: the real call reads fresh data and takes its own keys and offer number.
 - owner, updatedBy and createdBy are always you; they cannot be set. Timesheet entries you add belong to you. To book time as another user, call logout and log in as that user. projectManager, a lead accountManager and task assignees take a uid or email of a Campaigns user of the workspace.
 - Ids you pass (project, entity, offer, lead, row, costCenter, kbItem, unit, parentRow, source, task, board, invoice) must exist in the workspace, or nothing is written.
@@ -165,7 +165,7 @@ Rules
 
 ## Torneo (Hasura)
 
-Torneo is the backoffice app "Matches". Its data is in Hasura, not in the backoffice API or Firebase. Read it with hasura_schema and hasura_query, app "torneo". Both tools are read only.
+Torneo is the backoffice app "Matches". Its data is in Hasura, not in the backoffice API or Firebase. Read it with hasura_schema and hasura_query, app "torneo". Both tools are read only; changes go through torneo_create and torneo_update (see "Torneo writes").
 - Call hasura_schema first: it lists the tables, columns, types and relations your role sees. Then send one GraphQL query per hasura_query call. Mutations and subscriptions are refused.
 - You need the realm role torneo_app_admin in the workspace. Without it the tools send nothing and say so. Hasura limits every table to the workspace of the call, and tickets and user_config return only your own rows: match.tickets is not the full ticket list of a match, and a count of it is not the total.
 - Tables: campaign, round, match, team, location, tile, explorer, tickets, user_config.
@@ -177,6 +177,20 @@ Torneo is the backoffice app "Matches". Its data is in Hasura, not in the backof
 - Times: match_datetime and the other timestamps are stored with a time zone. Show them in the location's timezone (location.timezone). When you send a time, give it as ISO 8601 with an offset in that timezone, for example 2026-06-12T21:00:00+02:00.
 - created_by, updated_by and tickets.user_id are user ids.
 - Ask for what you need: select only the fields you use and add limit. Results over 500 KB are refused.
+
+## Torneo writes
+
+torneo_create and torneo_update change match, round, campaign, team, location, tile and explorer. tickets and user_config cannot be changed.
+- Read first: get the rows with hasura_query, including id and updated_at, and the teams, locations, rounds and campaigns you refer to.
+- torneo_update rows carry id, updated_at exactly as hasura_query returned it (do not reformat it), and only the fields to change. updated_at is the revision: if any row changed or is missing since your read, nothing is written and the error names the rows. Read them again, show the user the new values and ask again.
+- Rarely a row changes between the MCP's check and the write. Then the error lists the rows that were written (with their new updated_at) and the rows that were not. Retry only the rows that were not written, after a new read.
+- One call writes 1 to 25 rows of one table in one mutation. Split larger changes into several calls, each with its own preview.
+- Call with preview: true first. The preview runs every check and read and returns the planned mutation and variables; it writes nothing. Show it to the user and wait for a yes, then send the same input again. On prod hosts the real call needs the previewId of that preview (10 minutes, works once).
+- No row is deleted. Archive or restore a match or campaign with archived: true or false.
+- id, workspace_id, created_* and updated_* are set by Hasura and cannot be sent. campaign.guests_campaign_id is set on create only.
+- References must exist in the workspace: match campaign_id, round_id, first_team_id, second_team_id and location_id, round campaign_id. A match round must belong to the match campaign, and the two teams must differ. Otherwise nothing is written and the error names the row and field.
+- Times: match.match_datetime, round.start_date and round.end_date are ISO 8601 with an offset in the location timezone (location.timezone), for example 2026-06-12T21:00:00+02:00; Z also counts. A time without offset is refused; the MCP does not convert times. campaign.start_date and campaign.end_date are dates: YYYY-MM-DD.
+- round.stage takes only the values listed in "Torneo (Hasura)".
 
 ## Errors from this MCP
 

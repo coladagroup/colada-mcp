@@ -3,12 +3,11 @@ import { fail } from '../errors.js'
 import { hasuraApp } from '../hasura/apps.js'
 import { type HasuraConnection, type HasuraTarget, hasuraPost, openHasura } from '../hasura/client.js'
 import type { HasuraWriteToolContext, PlannedMutation } from '../tools/run.js'
-import { ENTITY_FIELDS, PRESET_FIELDS, type TorneoEntity } from './entities.js'
+import { ENTITY_FIELDS, type FieldValue, PRESET_FIELDS, type TorneoEntity } from './entities.js'
+import { checkReferences, checkValues, STORED_REFERENCE_FIELDS } from './references.js'
 
 export const TORNEO_CREATE = 'torneo_create'
 export const TORNEO_UPDATE = 'torneo_update'
-
-export type FieldValue = string | number | boolean | null
 
 export interface CreateInput extends HasuraTarget {
   entity: TorneoEntity
@@ -43,8 +42,17 @@ export async function createRows(app: App, ctx: HasuraWriteToolContext, input: C
   const allowed = ENTITY_FIELDS[input.entity].create
   input.rows.forEach((row, index) => {
     for (const field of Object.keys(row)) checkField(index, field, allowed, field === 'id')
+    checkValues(input.entity, index, row)
   })
   const connection = await openHasura(app, ctx, torneo, input)
+  await checkReferences(
+    app,
+    ctx,
+    torneo,
+    connection,
+    input.entity,
+    input.rows.map((values, index) => ({ index, values, changed: new Set(Object.keys(values)) }))
+  )
   const planned: PlannedMutation = {
     mutation: `mutation TorneoCreate($objects: [${input.entity}_insert_input!]!) { insert_${input.entity}(objects: $objects) { returning { id updated_at } } }`,
     variables: { objects: input.rows }
@@ -68,21 +76,37 @@ export async function updateRows(app: App, ctx: HasuraWriteToolContext, input: U
     const fields = Object.keys(set)
     if (fields.length === 0) throw fail.torneoNoFields(index)
     for (const field of fields) checkField(index, field, allowed, false)
+    checkValues(input.entity, index, set)
     return { id, updatedAt, set }
   })
   const connection = await openHasura(app, ctx, torneo, input)
 
+  const stored = STORED_REFERENCE_FIELDS[input.entity] ?? []
   const current = (await hasuraPost(app, ctx, torneo, connection, {
-    query: `query TorneoCheck($where: ${input.entity}_bool_exp!) { ${input.entity}(where: $where) { id updated_at } }`,
+    query: `query TorneoCheck($where: ${input.entity}_bool_exp!) { ${input.entity}(where: $where) { ${['id', 'updated_at', ...stored].join(' ')} } }`,
     variables: { where: { id: { _in: changes.map((change) => change.id) } } }
-  })) as Record<string, { id: string; updated_at: string }[]>
-  const found = new Map((current[input.entity] ?? []).map((row) => [row.id, row.updated_at]))
+  })) as Record<string, ({ id: string; updated_at: string } & Record<string, FieldValue>)[]>
+  const found = new Map((current[input.entity] ?? []).map((row) => [row.id, row]))
   const stale = changes.flatMap(({ id, updatedAt }, index) => {
-    const now = found.get(id)
+    const now = found.get(id)?.updated_at
     if (now === undefined) return [`row ${index} (${id}) is not found in this workspace`]
     return now === updatedAt ? [] : [`row ${index} (${id}) has updated_at ${now}, you sent ${updatedAt}`]
   })
   if (stale.length > 0) throw fail.torneoStale(input.entity, stale)
+  await checkReferences(
+    app,
+    ctx,
+    torneo,
+    connection,
+    input.entity,
+    changes.map(({ id, set }, index) => {
+      const row = found.get(id) ?? {}
+      const before = Object.fromEntries(
+        stored.map((field) => [field, (row as Record<string, FieldValue>)[field] ?? null])
+      )
+      return { index, values: { ...before, ...set }, changed: new Set(Object.keys(set)) }
+    })
+  )
 
   const variables: Record<string, unknown> = {}
   const fields = changes.map(({ id, updatedAt, set }, index) => {

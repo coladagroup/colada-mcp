@@ -392,4 +392,24 @@ describe('get_conventions torneo section (AC16)', () => {
     expect(section).toContain('tickets and user_config return only your own rows')
     expect(INSTRUCTIONS).toContain('"Torneo (Hasura)"')
   })
+
+  it('has a "Torneo writes" part with the write rules, and the prod rule names torneo_*', () => {
+    const section = CONVENTIONS.slice(CONVENTIONS.indexOf('## Torneo writes'), CONVENTIONS.indexOf('## Errors'))
+    for (const text of [
+      'torneo_create',
+      'torneo_update',
+      'updated_at',
+      'preview: true',
+      'previewId',
+      'archived',
+      'No row is deleted',
+      '1 to 25 rows',
+      'location.timezone',
+      'YYYY-MM-DD'
+    ]) {
+      expect(section, text).toContain(text)
+    }
+    expect(CONVENTIONS).toContain('the real call of a campaigns_* or torneo_* tool needs "previewId"')
+    expect(INSTRUCTIONS).toContain('"Torneo writes"')
+  })
 })

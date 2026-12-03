@@ -232,6 +232,7 @@ export const messages = {
   torneoNoFields: (index: number) => `Row ${index} has no field to change besides id and updated_at. Nothing was sent.`,
   torneoStale: (entity: string, lines: string[]) =>
     `Some ${entity} rows changed or are missing since you read them: ${lines.join('; ')}. Nothing was written. Read these rows again with hasura_query, show the user the current values and retry with the new updated_at.`,
+  torneoReferences: (problems: string[]) => `References are not valid: ${problems.join('; ')}. Nothing was written.`,
   torneoPartialConflict: (entity: string, written: string[], conflicts: string[]) =>
     `${entity}: some rows were written and some were not. Written (id, new updated_at): ${written.length === 0 ? 'none' : written.join('; ')}. Not written, changed by someone else after the check: ${conflicts.join('; ')}. Read the conflicting rows again and retry only them.`
 }

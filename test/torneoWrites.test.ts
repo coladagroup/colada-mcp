@@ -31,6 +31,18 @@ interface TorneoWorld {
   errors: unknown[] | null
 }
 
+const STORED = { campaign_id: 'c1', round_id: 'r1', first_team_id: 't1', second_team_id: 't2' }
+const WORKSPACE_ROWS: Record<string, { id: string; campaign_id?: string }[]> = {
+  campaign: [{ id: 'c1' }, { id: 'c2' }],
+  round: [
+    { id: 'r1', campaign_id: 'c1' },
+    { id: 'r2', campaign_id: 'c1' },
+    { id: 'r9', campaign_id: 'c2' }
+  ],
+  team: [{ id: 't1' }, { id: 't2' }, { id: 't3' }],
+  location: [{ id: 'l1' }]
+}
+
 const harnesses: Harness[] = []
 
 afterEach(async () => {
@@ -66,9 +78,19 @@ function answer(fake: TorneoWorld, body: GraphqlBody): Response {
   const variables = body.variables ?? {}
   if (body.query.startsWith('query TorneoCheck')) {
     const ids = (variables.where as { id: { _in: string[] } }).id._in
-    const match = ids.filter((id) => fake.rows.has(id)).map((id) => ({ id, updated_at: fake.rows.get(id) }))
+    const match = ids.filter((id) => fake.rows.has(id)).map((id) => ({ id, updated_at: fake.rows.get(id), ...STORED }))
     for (const id of fake.changedAfterCheck) fake.rows.set(id, T2)
-    return json(200, { data: { match } })
+    const table = /\{ (\w+)\(where/.exec(body.query)?.[1] ?? 'match'
+    return json(200, { data: { [table]: match } })
+  }
+  if (body.query.startsWith('query TorneoReferences')) {
+    const data = Object.fromEntries(
+      Object.entries(variables).map(([table, where]) => {
+        const ids = (where as { id: { _in: string[] } }).id._in
+        return [table, (WORKSPACE_ROWS[table] ?? []).filter((row) => ids.includes(row.id))]
+      })
+    )
+    return json(200, { data })
   }
   if (body.query.startsWith('mutation TorneoCreate')) {
     const objects = variables.objects as unknown[]
@@ -95,6 +117,12 @@ function mutations(world: FakeWorld): GraphqlBody[] {
   return graphqlRequests(world)
     .map((r) => JSON.parse(r.body ?? '{}') as GraphqlBody)
     .filter((body) => body.query.startsWith('mutation'))
+}
+
+function queries(world: FakeWorld): string[] {
+  return graphqlRequests(world).map(
+    (r) => /^\w+ (\w+)/.exec((JSON.parse(r.body ?? '{}') as GraphqlBody).query)?.[1] ?? ''
+  )
 }
 
 async function schemaRefused(h: Harness, name: string, args: Record<string, unknown>) {
@@ -211,7 +239,8 @@ describe('torneo_create', () => {
       variables: { objects: [NEW_MATCH] }
     })
     expect(preview.body.written).toBeUndefined()
-    expect(graphqlRequests(world)).toEqual([])
+    expect(queries(world)).toEqual(['TorneoReferences'])
+    expect(mutations(world)).toEqual([])
     expect(h.logs.at(-1)).toMatchObject({ tool: 'torneo_create', outcome: 'preview' })
 
     const real = await create(h, [NEW_MATCH])
@@ -249,11 +278,11 @@ describe('torneo_update', () => {
       { row: 1, id: 'm2', updated_at: NEW }
     ])
     const requests = graphqlRequests(world).map((r) => JSON.parse(r.body ?? '{}') as GraphqlBody)
-    expect(requests).toHaveLength(2)
-    expect(requests[0]?.query).toMatch(/^query TorneoCheck/)
+    expect(queries(world)).toEqual(['TorneoCheck', 'TorneoReferences', 'TorneoUpdate'])
+    expect(requests[0]?.query).toContain('{ id updated_at campaign_id round_id first_team_id second_team_id }')
     expect(requests[0]?.variables).toEqual({ where: { id: { _in: ['m1', 'm2'] } } })
-    expect(requests[1]?.query).toContain('r0: update_match(where: $w0, _set: $s0)')
-    expect(requests[1]?.variables).toEqual({
+    expect(requests[2]?.query).toContain('r0: update_match(where: $w0, _set: $s0)')
+    expect(requests[2]?.variables).toEqual({
       w0: { id: { _eq: 'm1' }, updated_at: { _eq: T1 } },
       s0: { archived: true },
       w1: { id: { _eq: 'm2' }, updated_at: { _eq: T1 } },
@@ -346,6 +375,187 @@ describe('torneo_update', () => {
     const { h, world } = await setup()
     const rows = Array.from({ length: 26 }, (_v, index) => ({ id: `m${index}`, updated_at: T1, archived: true }))
     await schemaRefused(h, 'torneo_update', { rows })
+    expect(graphqlRequests(world)).toEqual([])
+  })
+})
+
+describe('reference checks (AC10)', () => {
+  it.each([
+    [{ ...NEW_MATCH, campaign_id: 'cX' }, 'row 0, "campaign_id": campaign cX is not found in this workspace'],
+    [{ ...NEW_MATCH, round_id: 'rX' }, 'row 0, "round_id": round rX is not found in this workspace'],
+    [{ ...NEW_MATCH, second_team_id: 'tX' }, 'row 0, "second_team_id": team tX is not found in this workspace'],
+    [{ ...NEW_MATCH, location_id: 'lX' }, 'row 0, "location_id": location lX is not found in this workspace'],
+    [{ ...NEW_MATCH, round_id: 'r9' }, 'row 0, "round_id": round r9 belongs to campaign c2, not to campaign c1'],
+    [{ ...NEW_MATCH, second_team_id: 't1' }, 'row 0, "second_team_id": it is the same team as first_team_id']
+  ])('create %o is refused and nothing is written', async (row, text) => {
+    const { h, world } = await setup()
+    const result = await create(h, [row])
+    expect(result.isError).toBe(true)
+    expect(result.body.error).toContain(text)
+    expect(result.body.error).toContain('Nothing was written')
+    expect(mutations(world)).toEqual([])
+    expect(h.logs.at(-1)).toMatchObject({ outcome: 'refused', reason: 'torneoReferences' })
+  })
+
+  it('an id of another workspace is not found, because Hasura returns no row for it', async () => {
+    const { h, world } = await setup()
+    const result = await create(h, [{ ...NEW_MATCH, campaign_id: 'campaign-of-beta' }])
+    expect(result.body.error).toContain('"campaign_id": campaign campaign-of-beta is not found in this workspace')
+    expect(mutations(world)).toEqual([])
+  })
+
+  it('lists every problem of every row, and a preview refuses them too', async () => {
+    const { h, world } = await setup()
+    const result = await create(h, [NEW_MATCH, { ...NEW_MATCH, location_id: 'lX', second_team_id: 't1' }], {
+      preview: true
+    })
+    expect(result.body.error).toContain('row 1, "location_id"')
+    expect(result.body.error).toContain('row 1, "second_team_id"')
+    expect(result.body.error).not.toContain('row 0')
+    expect(mutations(world)).toEqual([])
+  })
+
+  it('valid references across all tables pass in one read', async () => {
+    const { h, world } = await setup()
+    const result = await create(h, [{ ...NEW_MATCH, round_id: 'r2', location_id: 'l1' }])
+    expect(result.isError).toBe(false)
+    expect(queries(world)).toEqual(['TorneoReferences', 'TorneoCreate'])
+  })
+
+  it('round campaign_id is checked too', async () => {
+    const { h } = await setup()
+    const result = await h.call('torneo_create', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ name: 'R', stage: 'FINAL', campaign_id: 'cX' }]
+    })
+    expect(result.body.error).toContain('row 0, "campaign_id": campaign cX is not found')
+  })
+
+  it('partial update: a new campaign_id is checked against the stored round', async () => {
+    const { h, world } = await setup()
+    const result = await update(h, [{ id: 'm1', updated_at: T1, campaign_id: 'c2' }])
+    expect(result.body.error).toContain('row 0, "round_id": round r1 belongs to campaign c1, not to campaign c2')
+    expect(mutations(world)).toEqual([])
+  })
+
+  it('partial update: a new round_id is checked against the stored campaign, and new teams against the stored one', async () => {
+    const { h, world } = await setup()
+    const round = await update(h, [{ id: 'm1', updated_at: T1, round_id: 'r9' }])
+    expect(round.body.error).toContain('round r9 belongs to campaign c2, not to campaign c1')
+    const team = await update(h, [{ id: 'm1', updated_at: T1, second_team_id: 't1' }])
+    expect(team.body.error).toContain('row 0, "second_team_id": it is the same team as first_team_id')
+    const both = await update(h, [{ id: 'm1', updated_at: T1, campaign_id: 'c2', round_id: 'r9' }])
+    expect(both.isError).toBe(false)
+    expect(mutations(world)).toHaveLength(1)
+  })
+
+  it('an update that changes no reference does not read references', async () => {
+    const { h, world } = await setup()
+    await update(h, [{ id: 'm1', updated_at: T1, archived: true }])
+    expect(queries(world)).toEqual(['TorneoCheck', 'TorneoUpdate'])
+  })
+
+  it('a null reference is allowed and not looked up', async () => {
+    const { h, world } = await setup()
+    const result = await update(h, [{ id: 'm1', updated_at: T1, location_id: null }])
+    expect(result.isError).toBe(false)
+    expect(queries(world)).toEqual(['TorneoCheck', 'TorneoUpdate'])
+  })
+})
+
+describe('time, date and stage values (AC11)', () => {
+  it.each([
+    '2026-06-12T21:00:00',
+    '2026-06-12 21:00:00+02:00',
+    '2026-06-12',
+    '2026-02-30T21:00:00+02:00',
+    '2026-06-12T21:00:00+0200',
+    'tomorrow 9pm',
+    12345
+  ])('match_datetime %s is refused before any request', async (value) => {
+    const { h, world } = await setup()
+    const result = await create(h, [{ ...NEW_MATCH, match_datetime: value }])
+    expect(result.body.error).toContain('Row 0, "match_datetime": give ISO 8601 with a UTC offset')
+    expect(graphqlRequests(world)).toEqual([])
+  })
+
+  it.each([
+    '2026-06-12T21:00:00+02:00',
+    '2026-06-12T19:00:00Z',
+    '2026-06-12T19:00Z',
+    '2026-06-12T19:00:00.123456-03:00'
+  ])('match_datetime %s is accepted as sent', async (value) => {
+    const { h, world } = await setup()
+    const result = await create(h, [{ ...NEW_MATCH, match_datetime: value }])
+    expect(result.isError).toBe(false)
+    expect(mutations(world)[0]?.variables).toEqual({ objects: [{ ...NEW_MATCH, match_datetime: value }] })
+  })
+
+  it('round dates are timestamps and may be null on update', async () => {
+    const { h } = await setup()
+    const bad = await h.call('torneo_create', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ name: 'R', stage: 'FINAL', campaign_id: 'c1', start_date: '2026-06-12' }]
+    })
+    expect(bad.body.error).toContain('Row 0, "start_date": give ISO 8601 with a UTC offset')
+    const cleared = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ id: 'm1', updated_at: T1, end_date: null }],
+      preview: true
+    })
+    expect(cleared.isError).toBe(false)
+  })
+
+  it.each(['2026-06-12T00:00:00Z', '12.06.2026', '2026-13-01', '', null])(
+    'campaign date %s is refused',
+    async (value) => {
+      const { h, world } = await setup()
+      const result = await h.call('torneo_update', {
+        workspace: WS_A,
+        entity: 'campaign',
+        rows: [{ id: 'm1', updated_at: T1, start_date: value }]
+      })
+      expect(result.body.error).toContain('Row 0, "start_date": give a date as YYYY-MM-DD')
+      expect(graphqlRequests(world)).toEqual([])
+    }
+  )
+
+  it('campaign date 2026-06-12 is accepted', async () => {
+    const { h } = await setup()
+    const result = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'campaign',
+      rows: [{ id: 'm1', updated_at: T1, end_date: '2026-06-12' }],
+      preview: true
+    })
+    expect(result.isError).toBe(false)
+  })
+
+  it('round.stage outside the 9 values is refused, a listed value passes', async () => {
+    const { h, world } = await setup()
+    const bad = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ id: 'm1', updated_at: T1, stage: 'final' }]
+    })
+    expect(bad.body.error).toContain('Row 0, "stage": it must be one of QUALIFICATION')
+    expect(graphqlRequests(world)).toEqual([])
+    const good = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ id: 'm1', updated_at: T1, stage: 'SEMI_FINAL' }],
+      preview: true
+    })
+    expect(good.isError).toBe(false)
+  })
+
+  it('a reference that is not a string is refused', async () => {
+    const { h, world } = await setup()
+    const result = await create(h, [{ ...NEW_MATCH, location_id: 7 }])
+    expect(result.body.error).toContain('Row 0, "location_id": give the id as a string, or null.')
     expect(graphqlRequests(world)).toEqual([])
   })
 })
