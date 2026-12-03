@@ -1,6 +1,7 @@
 import { callBackend } from '../api/backend.js'
 import type { App } from '../app.js'
 import { decodeClaims, realmRolesOf } from '../auth/jwt.js'
+import type { RealmSession } from '../auth/session.js'
 import { fail, messages, ResponseTooLargeError, ToolError } from '../errors.js'
 import { MAX_RESPONSE_BYTES } from '../policy/size.js'
 import { openRealm, type ToolContext } from '../tools/run.js'
@@ -20,6 +21,11 @@ export interface HasuraRequest {
 const MAX_ERRORS_SHOWN = 5
 const SERVER_ERROR_CODES = new Set(['postgres-error', 'unexpected', 'internal-error'])
 
+export interface HasuraConnection {
+  session: RealmSession
+  workspaceId: string
+}
+
 export async function hasuraQuery(
   app: App,
   ctx: ToolContext,
@@ -27,24 +33,44 @@ export async function hasuraQuery(
   target: HasuraTarget,
   request: HasuraRequest
 ): Promise<unknown> {
+  return hasuraPost(app, ctx, hasura, await openHasura(app, ctx, hasura, target), request)
+}
+
+export async function openHasura(
+  app: App,
+  ctx: ToolContext,
+  hasura: HasuraApp,
+  target: HasuraTarget
+): Promise<HasuraConnection> {
   const { session, directory } = await openRealm(app, ctx, target.realm)
   const workspace = await directory.resolve(target.workspace, ctx.state)
   ctx.workspace = workspace
   const roles = realmRolesOf(decodeClaims(await session.workspaceToken(workspace.id)))
   if (!roles.includes(hasura.role)) throw fail.hasuraNoAccess(hasura.name, workspace.name ?? workspace.id, hasura.role)
+  return { session, workspaceId: workspace.id }
+}
+
+export async function hasuraPost(
+  app: App,
+  ctx: ToolContext,
+  hasura: HasuraApp,
+  connection: HasuraConnection,
+  request: HasuraRequest & { write?: boolean }
+): Promise<unknown> {
+  const write = request.write === true
   let body: unknown
   try {
     const response = await callBackend(
       app.api,
-      session,
+      connection.session,
       {
-        workspaceId: workspace.id,
+        workspaceId: connection.workspaceId,
         method: 'POST',
         path: graphqlPath(hasura),
         headers: { 'x-hasura-role': hasura.role },
         body: { query: request.query, ...(request.variables === undefined ? {} : { variables: request.variables }) },
         maxBytes: request.maxBytes ?? MAX_RESPONSE_BYTES,
-        write: false
+        write
       },
       ctx.state
     )
@@ -56,7 +82,7 @@ export async function hasuraQuery(
   const { data, errors } = (body ?? {}) as { data?: unknown; errors?: unknown }
   if (Array.isArray(errors) && errors.length > 0) {
     const outcome = errors.some((error) => SERVER_ERROR_CODES.has(codeOf(error))) ? 'backend_error' : 'refused'
-    throw new ToolError(messages.hasuraErrors(hasura.name, errorText(errors)), outcome, 'hasuraErrors')
+    throw new ToolError(messages.hasuraErrors(hasura.name, errorText(errors), write), outcome, 'hasuraErrors')
   }
   if (data === undefined || data === null) throw fail.failed('POST', graphqlPath(hasura), ctx.state.httpStatus)
   return data

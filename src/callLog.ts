@@ -43,6 +43,12 @@ export interface HasuraCall {
   fields: string[]
 }
 
+export interface HasuraWriteCall {
+  app: string
+  entity: string
+  rows: number
+}
+
 export type CallOutcome = 'ok' | 'preview' | ErrorOutcome
 
 interface CallLogBase {
@@ -59,7 +65,7 @@ interface CallLogBase {
 }
 
 export type CallLogEntry = CallLogBase &
-  ({ params: unknown } | ApiCall | FirebaseCall | FirebaseWriteCall | NoWriteCall | HasuraCall)
+  ({ params: unknown } | ApiCall | FirebaseCall | FirebaseWriteCall | NoWriteCall | HasuraCall | HasuraWriteCall)
 
 export type CallLog = (entry: CallLogEntry) => Promise<void>
 

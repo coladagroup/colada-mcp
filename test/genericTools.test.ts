@@ -56,6 +56,8 @@ describe('tools/list (AC24, AC32)', () => {
       'campaigns_kb_search',
       'hasura_schema',
       'hasura_query',
+      'torneo_create',
+      'torneo_update',
       'campaigns_add_timesheet_report',
       'campaigns_update_timesheet_report',
       'campaigns_create_offer',
@@ -80,6 +82,8 @@ describe('tools/list (AC24, AC32)', () => {
     expect(annotations.api_write_batch).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false })
     expect(annotations.api_update).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false })
     for (const name of [
+      'torneo_create',
+      'torneo_update',
       'campaigns_add_timesheet_report',
       'campaigns_update_timesheet_report',
       'campaigns_create_offer',
