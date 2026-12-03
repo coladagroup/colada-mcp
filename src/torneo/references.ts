@@ -26,7 +26,8 @@ const TIMESTAMP_FIELDS: Partial<Record<TorneoEntity, readonly string[]>> = {
 const DATE_FIELDS: Partial<Record<TorneoEntity, readonly string[]>> = { campaign: ['start_date', 'end_date'] }
 
 export const STORED_REFERENCE_FIELDS: Partial<Record<TorneoEntity, readonly string[]>> = {
-  match: ['campaign_id', 'round_id', 'first_team_id', 'second_team_id']
+  match: ['campaign_id', 'round_id', 'first_team_id', 'second_team_id'],
+  round: ['campaign_id']
 }
 
 const TIMESTAMP = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/
@@ -36,6 +37,14 @@ export interface ReferenceRow {
   index: number
   values: Record<string, FieldValue>
   changed: ReadonlySet<string>
+  id?: string
+  before?: Record<string, FieldValue>
+}
+
+interface Found {
+  id: string
+  campaign_id?: string
+  round_id?: string
 }
 
 export function checkValues(entity: TorneoEntity, index: number, row: Record<string, FieldValue>) {
@@ -85,8 +94,24 @@ export async function checkReferences(
     }
     if (needsRoundCheck(entity, changed) && typeof values.round_id === 'string') wanted.round.add(values.round_id)
   }
+  const moved = rows.filter(
+    ({ id, before, values, changed }) =>
+      entity === 'round' && id !== undefined && changed.has('campaign_id') && before?.campaign_id !== values.campaign_id
+  )
   const tables = (Object.keys(wanted) as Table[]).filter((table) => wanted[table].size > 0)
-  const found = tables.length === 0 ? {} : await readReferences(app, ctx, hasura, connection, tables, wanted)
+  const reads: { name: Table | 'match'; where: unknown; select: string }[] = tables.map((table) => ({
+    name: table,
+    where: { id: { _in: [...wanted[table]] } },
+    select: table === 'round' ? 'id campaign_id' : 'id'
+  }))
+  if (moved.length > 0) {
+    reads.push({
+      name: 'match',
+      where: { round_id: { _in: moved.map((row) => row.id as string) } },
+      select: 'id round_id campaign_id'
+    })
+  }
+  const found = reads.length === 0 ? {} : await readReferences(app, ctx, hasura, connection, reads)
   const rounds = new Map((found.round ?? []).map((round) => [round.id, round.campaign_id]))
   const ids = Object.fromEntries(tables.map((table) => [table, new Set((found[table] ?? []).map((row) => row.id))]))
 
@@ -120,6 +145,16 @@ export async function checkReferences(
       }
     }
   }
+  for (const { index, id, values } of moved) {
+    const others = (found.match ?? []).filter(
+      (match) => match.round_id === id && match.campaign_id !== values.campaign_id
+    )
+    if (others.length > 0) {
+      problems.push(
+        `row ${index}, "campaign_id": round ${id} has ${others.length} matches of campaign ${others[0]?.campaign_id}; a round with matches cannot move to another campaign`
+      )
+    }
+  }
   if (problems.length > 0) throw fail.torneoReferences(problems)
 }
 
@@ -132,18 +167,15 @@ async function readReferences(
   ctx: ToolContext,
   hasura: HasuraApp,
   connection: HasuraConnection,
-  tables: Table[],
-  wanted: Record<Table, Set<string>>
+  reads: { name: string; where: unknown; select: string }[]
 ) {
-  const variables = Object.fromEntries(tables.map((table) => [table, { id: { _in: [...wanted[table]] } }]))
-  const declarations = tables.map((table) => `$${table}: ${table}_bool_exp!`).join(', ')
-  const selections = tables
-    .map((table) => `${table}(where: $${table}) { id${table === 'round' ? ' campaign_id' : ''} }`)
-    .join(' ')
+  const variables = Object.fromEntries(reads.map((read) => [read.name, read.where]))
+  const declarations = reads.map((read) => `$${read.name}: ${read.name}_bool_exp!`).join(', ')
+  const selections = reads.map((read) => `${read.name}(where: $${read.name}) { ${read.select} }`).join(' ')
   return (await hasuraPost(app, ctx, hasura, connection, {
     query: `query TorneoReferences(${declarations}) { ${selections} }`,
     variables
-  })) as Partial<Record<Table, { id: string; campaign_id?: string }[]>>
+  })) as Partial<Record<Table | 'match', Found[]>>
 }
 
 function realDate(text: string): boolean {

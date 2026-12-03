@@ -1,5 +1,5 @@
 import type { App } from '../app.js'
-import { fail } from '../errors.js'
+import { fail, ToolError } from '../errors.js'
 import { hasuraApp } from '../hasura/apps.js'
 import { type HasuraConnection, type HasuraTarget, hasuraPost, openHasura } from '../hasura/client.js'
 import type { HasuraWriteToolContext, PlannedMutation } from '../tools/run.js'
@@ -33,8 +33,10 @@ interface WrittenRow {
 
 interface Returned {
   affected_rows?: number
-  returning?: { id: string; updated_at: string }[]
+  returning?: ({ id: string; updated_at: string } & Record<string, FieldValue>)[]
 }
+
+const WRITE_NOT_SENT = new Set(['hasuraErrors', 'writeUnauthorized'])
 
 const torneo = hasuraApp('torneo')
 
@@ -54,14 +56,13 @@ export async function createRows(app: App, ctx: HasuraWriteToolContext, input: C
     input.rows.map((values, index) => ({ index, values, changed: new Set(Object.keys(values)) }))
   )
   const planned: PlannedMutation = {
-    mutation: `mutation TorneoCreate($objects: [${input.entity}_insert_input!]!) { insert_${input.entity}(objects: $objects) { returning { id updated_at } } }`,
+    mutation: `mutation TorneoCreate($objects: [${input.entity}_insert_input!]!) { insert_${input.entity}(objects: $objects) { returning { ${['id', 'updated_at', ...allowed].join(' ')} } } }`,
     variables: { objects: input.rows }
   }
   ctx.planned = planned
   if (ctx.preview) return { app: torneo.name, entity: input.entity, rows: input.rows.length }
   const data = (await send(app, ctx, connection, planned)) as Record<string, Returned>
-  const returning = data[`insert_${input.entity}`]?.returning ?? []
-  const written: WrittenRow[] = returning.map((row, index) => ({ row: index, id: row.id, updated_at: row.updated_at }))
+  const written = data[`insert_${input.entity}`]?.returning ?? []
   return { app: torneo.name, entity: input.entity, written }
 }
 
@@ -104,7 +105,7 @@ export async function updateRows(app: App, ctx: HasuraWriteToolContext, input: U
       const before = Object.fromEntries(
         stored.map((field) => [field, (row as Record<string, FieldValue>)[field] ?? null])
       )
-      return { index, values: { ...before, ...set }, changed: new Set(Object.keys(set)) }
+      return { index, id, before, values: { ...before, ...set }, changed: new Set(Object.keys(set)) }
     })
   )
 
@@ -152,10 +153,17 @@ function checkField(index: number, field: string, allowed: readonly string[], is
   }
 }
 
-function send(app: App, ctx: HasuraWriteToolContext, connection: HasuraConnection, planned: PlannedMutation) {
-  return hasuraPost(app, ctx, torneo, connection, {
-    query: planned.mutation,
-    variables: planned.variables,
-    write: true
-  })
+async function send(app: App, ctx: HasuraWriteToolContext, connection: HasuraConnection, planned: PlannedMutation) {
+  try {
+    return await hasuraPost(app, ctx, torneo, connection, {
+      query: planned.mutation,
+      variables: planned.variables,
+      write: true
+    })
+  } catch (err) {
+    if (err instanceof ToolError && err.outcome === 'backend_error' && !WRITE_NOT_SENT.has(err.reason ?? '')) {
+      throw fail.torneoWriteUnknown(err.message)
+    }
+    throw err
+  }
 }

@@ -29,10 +29,11 @@ interface TorneoWorld {
   rows: Map<string, string>
   changedAfterCheck: Set<string>
   errors: unknown[] | null
+  mutationAnswer: Response | null
 }
 
 const STORED = { campaign_id: 'c1', round_id: 'r1', first_team_id: 't1', second_team_id: 't2' }
-const WORKSPACE_ROWS: Record<string, { id: string; campaign_id?: string }[]> = {
+const WORKSPACE_ROWS: Record<string, { id: string; campaign_id?: string; round_id?: string }[]> = {
   campaign: [{ id: 'c1' }, { id: 'c2' }],
   round: [
     { id: 'r1', campaign_id: 'c1' },
@@ -40,7 +41,11 @@ const WORKSPACE_ROWS: Record<string, { id: string; campaign_id?: string }[]> = {
     { id: 'r9', campaign_id: 'c2' }
   ],
   team: [{ id: 't1' }, { id: 't2' }, { id: 't3' }],
-  location: [{ id: 'l1' }]
+  location: [{ id: 'l1' }],
+  match: [
+    { id: 'm1', round_id: 'r1', campaign_id: 'c1' },
+    { id: 'm2', round_id: 'r1', campaign_id: 'c1' }
+  ]
 }
 
 const harnesses: Harness[] = []
@@ -64,7 +69,8 @@ async function setup(host = STAGE_HOST, roles: string[] = ['torneo_app_admin']) 
       ['m2', T1]
     ]),
     changedAfterCheck: new Set(),
-    errors: null
+    errors: null,
+    mutationAnswer: null
   }
   world.backendRaw.set(GRAPHQL_PATH, () => answer(fake, JSON.parse(graphqlRequests(world).at(-1)?.body ?? '{}')))
   const h = await createHarness(world, [host])
@@ -75,6 +81,7 @@ async function setup(host = STAGE_HOST, roles: string[] = ['torneo_app_admin']) 
 
 function answer(fake: TorneoWorld, body: GraphqlBody): Response {
   if (fake.errors !== null && body.query.startsWith('mutation')) return json(200, { errors: fake.errors })
+  if (fake.mutationAnswer !== null && body.query.startsWith('mutation')) return fake.mutationAnswer
   const variables = body.variables ?? {}
   if (body.query.startsWith('query TorneoCheck')) {
     const ids = (variables.where as { id: { _in: string[] } }).id._in
@@ -86,8 +93,13 @@ function answer(fake: TorneoWorld, body: GraphqlBody): Response {
   if (body.query.startsWith('query TorneoReferences')) {
     const data = Object.fromEntries(
       Object.entries(variables).map(([table, where]) => {
-        const ids = (where as { id: { _in: string[] } }).id._in
-        return [table, (WORKSPACE_ROWS[table] ?? []).filter((row) => ids.includes(row.id))]
+        const filter = where as { id?: { _in: string[] }; round_id?: { _in: string[] } }
+        const rows = WORKSPACE_ROWS[table] ?? []
+        if (filter.round_id) {
+          const roundIds = filter.round_id._in
+          return [table, rows.filter((row) => roundIds.includes((row as { round_id?: string }).round_id ?? ''))]
+        }
+        return [table, rows.filter((row) => filter.id?._in.includes(row.id))]
       })
     )
     return json(200, { data })
@@ -95,7 +107,11 @@ function answer(fake: TorneoWorld, body: GraphqlBody): Response {
   if (body.query.startsWith('mutation TorneoCreate')) {
     const objects = variables.objects as unknown[]
     return json(200, {
-      data: { insert_match: { returning: objects.map((_row, index) => ({ id: `new${index}`, updated_at: NEW })) } }
+      data: {
+        insert_match: {
+          returning: objects.map((row, index) => ({ id: `new${index}`, updated_at: NEW, ...(row as object) }))
+        }
+      }
     })
   }
   const data: Record<string, unknown> = {}
@@ -156,13 +172,14 @@ describe('torneo_create', () => {
     expect(result.body).toMatchObject({
       entity: 'match',
       written: [
-        { row: 0, id: 'new0', updated_at: NEW },
-        { row: 1, id: 'new1', updated_at: NEW }
+        { id: 'new0', updated_at: NEW, ...NEW_MATCH },
+        { id: 'new1', updated_at: NEW, ...NEW_MATCH, first_team_id: 't3' }
       ]
     })
     const sent = mutations(world)
     expect(sent).toHaveLength(1)
     expect(sent[0]?.query).toContain('insert_match(objects: $objects)')
+    expect(sent[0]?.query).toContain('returning { id updated_at campaign_id first_team_id')
     expect(sent[0]?.variables).toEqual({ objects: [NEW_MATCH, { ...NEW_MATCH, first_team_id: 't3' }] })
     expect(graphqlRequests(world).at(-1)?.headers['x-hasura-role']).toBe('torneo_app_admin')
     expect(h.app.api.remainingWrites()).toBe(59)
@@ -461,6 +478,64 @@ describe('reference checks (AC10)', () => {
     const result = await update(h, [{ id: 'm1', updated_at: T1, location_id: null }])
     expect(result.isError).toBe(false)
     expect(queries(world)).toEqual(['TorneoCheck', 'TorneoUpdate'])
+  })
+})
+
+describe('review fixes', () => {
+  it('a round with matches cannot move to another campaign', async () => {
+    const { h, world, fake } = await setup()
+    fake.rows.set('r1', T1)
+    const result = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ id: 'r1', updated_at: T1, campaign_id: 'c2' }]
+    })
+    expect(result.body.error).toContain(
+      'row 0, "campaign_id": round r1 has 2 matches of campaign c1; a round with matches cannot move to another campaign'
+    )
+    expect(mutations(world)).toEqual([])
+  })
+
+  it('a round without matches can move, and sending the same campaign_id needs no match read', async () => {
+    const { h, world, fake } = await setup()
+    fake.rows.set('r2', T1)
+    const moved = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ id: 'r2', updated_at: T1, campaign_id: 'c2' }]
+    })
+    expect(moved.isError).toBe(false)
+    fake.rows.set('r1', T1)
+    const same = await h.call('torneo_update', {
+      workspace: WS_A,
+      entity: 'round',
+      rows: [{ id: 'r1', updated_at: T1, campaign_id: 'c1', name: 'Final' }]
+    })
+    expect(same.isError).toBe(false)
+    const referenceQueries = graphqlRequests(world)
+      .map((r) => (JSON.parse(r.body ?? '{}') as GraphqlBody).query)
+      .filter((query) => query.startsWith('query TorneoReferences'))
+    expect(referenceQueries[0]).toContain('match(where: $match)')
+    expect(referenceQueries[1]).not.toContain('match(where')
+  })
+
+  it.each([
+    ['a 502 from the gateway', () => json(502, { message: 'Bad Gateway' })],
+    ['a 200 answer without data', () => json(200, {})]
+  ])('%s on the mutation says the write may have happened and to read before a retry', async (_name, answer) => {
+    const { h, fake } = await setup()
+    fake.mutationAnswer = answer()
+    const result = await create(h, [NEW_MATCH])
+    expect(result.body.error).toContain('The result of the write is unknown')
+    expect(result.body.error).toContain('Read them with hasura_query before you send anything again')
+    expect(h.logs.at(-1)).toMatchObject({ outcome: 'backend_error', reason: 'torneoWriteUnknown' })
+  })
+
+  it('Hasura errors on the mutation are not reported as unknown', async () => {
+    const { h, fake } = await setup()
+    fake.errors = [{ message: 'database error', extensions: { code: 'postgres-error' } }]
+    const result = await create(h, [NEW_MATCH])
+    expect(result.body.error).toContain('Nothing was written: Hasura rolls back the whole mutation')
   })
 })
 
