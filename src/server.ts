@@ -20,6 +20,7 @@ import { registerLogout } from './tools/logout.js'
 import { registerOfferTools } from './tools/offerTools.js'
 import { registerProjectTaskTools } from './tools/projectTaskTools.js'
 import { registerTimesheetTools } from './tools/timesheetTools.js'
+import { registerTorneoTools } from './tools/torneoTools.js'
 import { version } from './version.js'
 
 export function createServer(app: App): McpServer {
@@ -46,6 +47,7 @@ export function createServer(app: App): McpServer {
   registerKbSearch(server, app)
   registerHasuraSchema(server, app)
   registerHasuraQuery(server, app)
+  registerTorneoTools(server, app)
   registerTimesheetTools(server, app)
   registerOfferTools(server, app)
   registerBudgetTools(server, app)

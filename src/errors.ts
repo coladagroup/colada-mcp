@@ -223,7 +223,20 @@ export const messages = {
     'The result is larger than 500 KB and is not returned. Select fewer fields, add "limit", or use a narrower "where".',
   hasuraSchemaTooLarge: (app: string) =>
     `The ${app} schema is larger than 500 KB and cannot be returned. Use hasura_query with __type(name: "<table>") { fields { name type { name kind ofType { name } } } } for one table.`,
-  hasuraErrors: (app: string, errors: string) => `${app} (Hasura) returned errors: ${errors}`
+  hasuraErrors: (app: string, errors: string, write = false) =>
+    `${app} (Hasura) returned errors: ${errors}${write ? '. Nothing was written: Hasura rolls back the whole mutation.' : ''}`,
+  torneoRowRefused: (index: number, field: string, reason: string) =>
+    `Row ${index}, "${field}": ${reason} Nothing was sent.`,
+  torneoDuplicateId: (index: number, id: string, first: number) =>
+    `Row ${index} has the same id ${id} as row ${first}. Put all changes of one row into one item. Nothing was sent.`,
+  torneoNoFields: (index: number) => `Row ${index} has no field to change besides id and updated_at. Nothing was sent.`,
+  torneoStale: (entity: string, lines: string[]) =>
+    `Some ${entity} rows changed or are missing since you read them: ${lines.join('; ')}. Nothing was written. Read these rows again with hasura_query, show the user the current values and retry with the new updated_at.`,
+  torneoWriteUnknown: (cause: string) =>
+    `The result of the write is unknown (${cause}). The rows may have been written. Read them with hasura_query before you send anything again; do not repeat the call blindly, or rows can be created twice.`,
+  torneoReferences: (problems: string[]) => `References are not valid: ${problems.join('; ')}. Nothing was written.`,
+  torneoPartialConflict: (entity: string, written: string[], conflicts: string[]) =>
+    `${entity}: some rows were written and some were not. Written (id, new updated_at): ${written.length === 0 ? 'none' : written.join('; ')}. Not written, changed by someone else after the check: ${conflicts.join('; ')}. Read the conflicting rows again and retry only them.`
 }
 
 type MessageKey = keyof typeof messages
@@ -249,6 +262,9 @@ const OUTCOMES: Partial<Record<MessageKey, ErrorOutcome>> = {
   writeFailed: 'backend_error',
   conflict: 'conflict',
   writeConflict: 'conflict',
+  torneoStale: 'conflict',
+  torneoWriteUnknown: 'backend_error',
+  torneoPartialConflict: 'conflict',
   writeEntryMoved: 'conflict',
   firebaseAccessChanged: 'conflict'
 }

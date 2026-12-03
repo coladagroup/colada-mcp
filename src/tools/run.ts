@@ -2,7 +2,15 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import type { CallState } from '../api/backend.js'
 import type { App, RealmContext } from '../app.js'
-import type { ApiCall, CallOutcome, FirebaseCall, FirebaseWriteCall, HasuraCall, NoWriteCall } from '../callLog.js'
+import type {
+  ApiCall,
+  CallOutcome,
+  FirebaseCall,
+  FirebaseWriteCall,
+  HasuraCall,
+  HasuraWriteCall,
+  NoWriteCall
+} from '../callLog.js'
 import { fail, messages, ToolError } from '../errors.js'
 import { IDENTITY_INPUT_FIELDS } from '../firebase/policy/writes.js'
 import { inputHash, isProdHost, PREVIEW_NOTE } from '../preview.js'
@@ -60,7 +68,15 @@ export interface ApiToolContext extends ToolContext {
 
 type Handler<C> = (ctx: C) => Promise<Record<string, unknown>>
 
-type LogFields = ({ params: unknown } | ApiCall | FirebaseCall | FirebaseWriteCall | NoWriteCall | HasuraCall) & {
+type LogFields = (
+  | { params: unknown }
+  | ApiCall
+  | FirebaseCall
+  | FirebaseWriteCall
+  | NoWriteCall
+  | HasuraCall
+  | HasuraWriteCall
+) & {
   httpStatus?: number | null
   outcome?: CallOutcome
   reason?: string | null
@@ -159,6 +175,58 @@ export function runHasuraTool(
 ): Promise<CallToolResult> {
   const ctx: HasuraToolContext = { realm: realm || null, state: { httpStatus: null }, workspace: null, call }
   return execute(app, tool, ctx, handler, () => ({ app: ctx.call.app, fields: [...ctx.call.fields] }))
+}
+
+export interface PlannedMutation {
+  mutation: string
+  variables: Record<string, unknown>
+}
+
+export interface HasuraWriteToolContext extends ToolContext {
+  call: HasuraWriteCall
+  preview: boolean
+  planned: PlannedMutation | null
+}
+
+export const HASURA_PREVIEW_NOTE =
+  'Preview: nothing was written. The real call checks updated_at and the references again and can still be refused. To send it, call the tool again with the same input and this previewId (valid 10 minutes, works once; required on prod hosts).'
+
+export function runHasuraWriteTool(
+  app: App,
+  tool: string,
+  params: Record<string, unknown>,
+  call: HasuraWriteCall,
+  handler: Handler<HasuraWriteToolContext>
+): Promise<CallToolResult> {
+  const realm = typeof params.realm === 'string' ? params.realm : undefined
+  const ctx: HasuraWriteToolContext = {
+    realm: realm || null,
+    state: { httpStatus: null },
+    workspace: null,
+    call,
+    preview: params.preview === true,
+    planned: null
+  }
+  const hash = inputHash(tool, params)
+  const run: Handler<HasuraWriteToolContext> = async (context) => {
+    if (!context.preview) {
+      const { session } = await openRealm(app, context, realm)
+      const previewId = typeof params.previewId === 'string' ? params.previewId : undefined
+      if (isProdHost(session.host) && !app.previews.redeem(previewId, hash)) {
+        throw fail.previewRequired(tool, session.host)
+      }
+      return handler(context)
+    }
+    const { written: _written, ...result } = await handler(context)
+    return {
+      preview: true,
+      previewId: app.previews.issue(hash),
+      note: HASURA_PREVIEW_NOTE,
+      ...result,
+      ...context.planned
+    }
+  }
+  return execute(app, tool, ctx, run, () => ({ ...ctx.call }))
 }
 
 export interface WriteRecord extends FirebaseWriteCall {
